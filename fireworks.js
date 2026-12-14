@@ -33,7 +33,7 @@ function enableAudio() {
     audioContext = new AudioContext();
     explosionNoiseBuffer = audioContext.createBuffer(
       1,
-      Math.floor(audioContext.sampleRate * 0.6),
+      Math.floor(audioContext.sampleRate * 2),
       audioContext.sampleRate
     );
 
@@ -81,6 +81,52 @@ function playExplosionSound() {
   boom.stop(now + 0.4);
 }
 
+// Start a quiet whoosh that can be panned to follow a rocket across the screen.
+function startFlightSound(x) {
+  if (!audioContext || !explosionNoiseBuffer) return null;
+
+  const now = audioContext.currentTime;
+  const noise = audioContext.createBufferSource();
+  const filter = audioContext.createBiquadFilter();
+  const gain = audioContext.createGain();
+  const panner = audioContext.createStereoPanner();
+
+  noise.buffer = explosionNoiseBuffer;
+  noise.loop = true;
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(700, now);
+  filter.Q.setValueAtTime(0.6, now);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.045, now + 0.08);
+  panner.pan.setValueAtTime((x / canvas.width) * 2 - 1, now);
+  noise.connect(filter);
+  filter.connect(gain);
+  gain.connect(panner);
+  panner.connect(audioContext.destination);
+  noise.start(now);
+  return { noise, filter, gain, panner };
+}
+
+function updateFlightSound(sound, x) {
+  if (!sound || !audioContext) return;
+
+  const now = audioContext.currentTime;
+  sound.panner.pan.setTargetAtTime(
+    Math.max(-1, Math.min(1, (x / canvas.width) * 2 - 1)),
+    now,
+    0.05
+  );
+}
+
+function stopFlightSound(sound) {
+  if (!sound || !audioContext) return;
+
+  const now = audioContext.currentTime;
+  sound.gain.gain.cancelScheduledValues(now);
+  sound.gain.gain.setTargetAtTime(0.001, now, 0.025);
+  sound.noise.stop(now + 0.12);
+}
+
 // A firework rocket travels from a launch point toward a target height.
 class Firework {
   constructor(source, targetX, targetY) {
@@ -97,6 +143,7 @@ class Firework {
     // Store recent positions so the rocket can be drawn with a fading trail.
     this.trail = [];
     this.color = `hsl(${Math.floor(Math.random() * 360)}, 100%, 65%)`;
+    // this.flightSound = startFlightSound(this.x);
   }
 
   update() {
@@ -105,9 +152,11 @@ class Firework {
 
     this.x += this.dx;
     this.y += this.dy;
+    updateFlightSound(this.flightSound, this.x);
 
     // Once close to the target, create an explosion and remove this rocket.
     if (Math.hypot(this.targetX - this.x, this.targetY - this.y) < 10) {
+      stopFlightSound(this.flightSound);
       burst(this.x, this.y, this.color);
       return false;
     }
